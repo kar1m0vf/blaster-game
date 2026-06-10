@@ -33,8 +33,8 @@ def _lerp_color(c1, c2, t):
 
 def _build_gradient(width, height):
     surf = pygame.Surface((width, height)).convert()
-    top = (5, 13, 30)
-    middle = (3, 7, 17)
+    top = (6, 14, 32)
+    middle = (3, 8, 18)
     bottom = (1, 3, 8)
     for y in range(height):
         t = y / max(1, height - 1)
@@ -48,8 +48,8 @@ def _build_gradient(width, height):
     side_falloff = pygame.Surface((width, height), pygame.SRCALPHA)
     left_rect = pygame.Rect(-width // 3, int(height * 0.12), int(width * 0.62), int(height * 0.62))
     right_rect = pygame.Rect(int(width * 0.74), int(height * 0.04), int(width * 0.42), int(height * 0.44))
-    pygame.draw.ellipse(side_falloff, (32, 86, 136, 18), left_rect)
-    pygame.draw.ellipse(side_falloff, (116, 76, 150, 14), right_rect)
+    pygame.draw.ellipse(side_falloff, (34, 92, 146, 13), left_rect)
+    pygame.draw.ellipse(side_falloff, (130, 74, 142, 10), right_rect)
     surf.blit(side_falloff, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
     return surf
 
@@ -82,8 +82,8 @@ def _build_nebula_layer(width, height, count, seed):
 
 def _build_scanline_layer(width, height):
     layer = pygame.Surface((width, height), pygame.SRCALPHA)
-    for y in range(0, height, 3):
-        pygame.draw.line(layer, (0, 0, 0, 18), (0, y), (width, y))
+    for y in range(0, height, 4):
+        pygame.draw.line(layer, (0, 0, 0, 10), (0, y), (width, y))
     return layer
 
 
@@ -91,29 +91,33 @@ def _build_aurora_layer(width, height, seed):
     layer = pygame.Surface((width, height), pygame.SRCALPHA)
     rng = random.Random(seed)
     palette = [
-        (54, 128, 196, 6),
-        (44, 148, 138, 5),
-        (116, 84, 156, 5),
-        (82, 132, 176, 5),
+        (74, 152, 218),
+        (56, 180, 164),
+        (178, 92, 152),
+        (106, 142, 210),
     ]
     ribbons = 2 if settings.VISUAL_QUALITY == "Performance" else 3
-    width_step = max(70, width // 10)
-    blob = pygame.Surface((180, 54), pygame.SRCALPHA)
     for i in range(ribbons):
-        color = palette[i % len(palette)]
-        base_y = rng.choice((rng.randint(42, int(height * 0.24)), rng.randint(int(height * 0.52), int(height * 0.72))))
-        amp = rng.uniform(6.0, 18.0)
-        freq = rng.uniform(0.0055, 0.0105)
+        rgb = palette[i % len(palette)]
+        band = rng.choice(("upper", "lower"))
+        if band == "upper":
+            base_y = rng.randint(44, max(64, int(height * 0.23)))
+        else:
+            base_y = rng.randint(int(height * 0.54), int(height * 0.68))
+        amp = rng.uniform(10.0, 24.0)
+        freq = rng.uniform(0.0042, 0.0078)
         phase = rng.uniform(0.0, math.tau)
-        for x in range(-100, width + 120, width_step):
+        points = []
+        for x in range(-160, width + 181, 36):
             y = int(base_y + math.sin(x * freq + phase) * amp)
-            blob.fill((0, 0, 0, 0))
-            pygame.draw.ellipse(blob, color, (0, 0, 180, 54))
-            if width * 0.28 < x < width * 0.72:
-                blob.set_alpha(80)
-            else:
-                blob.set_alpha(150)
-            layer.blit(blob, (x - 90, y - 27), special_flags=pygame.BLEND_RGBA_ADD)
+            points.append((x, y))
+        if len(points) < 2:
+            continue
+        for line_width, alpha in ((58, 5), (32, 9), (10, 16)):
+            pygame.draw.lines(layer, (*rgb, alpha), False, points, line_width)
+        for x, y in points[::5]:
+            if 0 <= x < width and 0 <= y < height:
+                pygame.draw.circle(layer, (*rgb, 10), (x, y), 22)
     return layer
 
 
@@ -224,24 +228,24 @@ def _get_depth_stars(width, height, count):
 def _draw_planet(surf, now):
     width = surf.get_width()
     height = surf.get_height()
-    radius = int(min(width, height) * 0.125)
-    cx = int(width * 0.83 + math.sin(now * 0.00008) * 9)
-    cy = int(height * 0.22 + math.cos(now * 0.00006) * 6)
+    radius = int(min(width, height) * 0.105)
+    cx = int(width * 0.87 + math.sin(now * 0.00008) * 8)
+    cy = int(height * 0.20 + math.cos(now * 0.00006) * 5)
     planet = pygame.Surface((radius * 3 + 28, radius * 3 + 28), pygame.SRCALPHA)
     pc = planet.get_width() // 2
-    pygame.draw.circle(planet, (72, 150, 220, 7), (pc, pc), int(radius * 1.18))
+    pygame.draw.circle(planet, (72, 150, 220, 5), (pc, pc), int(radius * 1.18))
     for r in range(radius, 0, -2):
         t = r / max(1, radius)
         col = _lerp_color((10, 24, 50), (34, 82, 124), 1.0 - t)
-        alpha = int(9 + (1.0 - t) * 20)
+        alpha = int(6 + (1.0 - t) * 16)
         pygame.draw.circle(planet, (*col, alpha), (pc, pc), r)
-    pygame.draw.circle(planet, (112, 176, 214, 38), (pc, pc), radius, 1)
-    pygame.draw.circle(planet, (255, 214, 132, 9), (pc - radius // 3, pc - radius // 3), max(2, radius // 4))
+    pygame.draw.circle(planet, (112, 176, 214, 28), (pc, pc), radius, 1)
+    pygame.draw.circle(planet, (255, 214, 132, 7), (pc - radius // 3, pc - radius // 3), max(2, radius // 4))
 
     ring = pygame.Surface(planet.get_size(), pygame.SRCALPHA)
     ring_rect = pygame.Rect(pc - int(radius * 1.36), pc - int(radius * 0.34), int(radius * 2.72), int(radius * 0.68))
-    pygame.draw.ellipse(ring, (112, 188, 230, 22), ring_rect, 1)
-    pygame.draw.ellipse(ring, (255, 214, 132, 7), ring_rect.inflate(-18, -8), 1)
+    pygame.draw.ellipse(ring, (112, 188, 230, 16), ring_rect, 1)
+    pygame.draw.ellipse(ring, (255, 214, 132, 5), ring_rect.inflate(-18, -8), 1)
     planet.blit(ring, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
     surf.blit(planet, (cx - pc, cy - pc), special_flags=pygame.BLEND_RGBA_ADD)
 
@@ -297,21 +301,21 @@ def _draw_perspective_grid(surf, now):
     for idx in range(1, 10):
         t = idx / 9
         y = int(floor_top + (floor_bottom - floor_top) * (t * t))
-        alpha = int(7 + 24 * t)
+        alpha = int(5 + 16 * t)
         pygame.draw.line(grid, (54, 128, 162, alpha), (0, y), (width, y), 1)
 
     lane_count = 10
     for idx in range(lane_count + 1):
         lane = idx / lane_count
         x_bottom = int(_lerp(-width * 0.22, width * 1.22, lane))
-        alpha = 8 + int(18 * abs(lane - 0.5) * 2)
+        alpha = 5 + int(12 * abs(lane - 0.5) * 2)
         pygame.draw.line(grid, (46, 136, 154, alpha), (vanishing_x, horizon), (x_bottom, floor_bottom), 1)
 
     road_w = int(width * 0.26)
     left = int(width * 0.5 - road_w + math.sin(now * 0.00036) * 12)
     right = int(width * 0.5 + road_w + math.sin(now * 0.00036) * 12)
     for x in (left, right):
-        pygame.draw.line(grid, (86, 220, 196, int(22 + pulse * 18)), (vanishing_x, horizon), (x, floor_bottom), 1)
+        pygame.draw.line(grid, (86, 220, 196, int(14 + pulse * 12)), (vanishing_x, horizon), (x, floor_bottom), 1)
     surf.blit(grid, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
 
 

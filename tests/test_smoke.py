@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+
 import pygame
 from blaster import settings
 from blaster import assets
@@ -54,3 +56,9 @@ def test_render_text_fit_respects_max_width():
     image = render_text_fit(font, "A very long interface label that should not overflow", (255, 255, 255), 120)
 
     assert image.get_width() <= 120
+
+
+def test_release_build_disables_upx():
+    build_script = (Path(__file__).resolve().parents[1] / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+
+    assert "--noupx" in build_script

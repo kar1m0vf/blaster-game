@@ -993,10 +993,10 @@ class Game:
             self.screen.blit(chain, (combo_rect.left + 76, combo_rect.top + 13))
             self._draw_meter(pygame.Rect(combo_rect.left + 14, combo_rect.bottom - 14, combo_rect.width - 28, 7), rem_ratio, (255, 210, 108))
 
-        info_rect = pygame.Rect(10, 122, 416, 44)
+        info_rect = pygame.Rect(10, 122, 386, 34)
         self._draw_glass_panel(
             info_rect,
-            base_rgba=(8, 16, 34, 154),
+            base_rgba=(8, 16, 34, 132),
             edge_rgba=(88, 154, 224, 110),
             highlight_rgba=(132, 204, 255, 20),
             radius=9,
@@ -1004,53 +1004,21 @@ class Game:
         )
         profile = render_text_fit(
             self.small_font,
-            f"{self._ship_loadout()['short']} {self._ship_loadout()['weapon']}  |  {settings.DIFFICULTY}  |  DMG x{self.player_bullet_damage}  |  {self.player._base_shoot_cooldown}ms",
+            f"{self._ship_loadout()['short']} {self._ship_loadout()['weapon']} | {settings.DIFFICULTY} | DMG x{self.player_bullet_damage} | {self.player._base_shoot_cooldown}ms",
             (198, 222, 248),
-            info_rect.width - 20,
+            info_rect.width - 24,
         )
-        controls = render_text_fit(
-            self.notice_font,
-            "A/D move   Space fire   P/Esc pause   F11 fullscreen",
-            (164, 194, 228),
-            info_rect.width - 20,
-        )
-        self.screen.blit(profile, (20, 128))
-        self.screen.blit(controls, (20, 148))
+        self.screen.blit(profile, (info_rect.left + 12, info_rect.centery - profile.get_height() // 2))
 
-        sector = self._run_sector_for_wave()
-        run_rect = pygame.Rect(438, 122, 282, 44)
-        self._draw_glass_panel(
-            run_rect,
-            base_rgba=(8, 16, 34, 150),
-            edge_rgba=(92, 184, 242, 118),
-            highlight_rgba=(138, 220, 255, 22),
-            radius=9,
-            shadow=False,
-        )
-        run_title = render_text_fit(
-            self.notice_font,
-            f"RUN SECTOR {sector}/{len(self.run_sector_names)}",
-            (166, 206, 244),
-            116,
-        )
-        self.screen.blit(run_title, (run_rect.left + 12, run_rect.top + 8))
-        sector_name = render_text_fit(self.notice_font, self._run_sector_name(sector), (226, 238, 255), 116)
-        self.screen.blit(sector_name, (run_rect.left + 12, run_rect.top + 25))
-        self._draw_meter(
-            pygame.Rect(run_rect.left + 138, run_rect.top + 18, 126, 9),
-            self._run_progress_ratio(),
-            (92, 200, 255),
-        )
-
-        powerup_rect = pygame.Rect(settings.WIDTH - 196, 10, 186, 126)
+        powerup_rect = pygame.Rect(settings.WIDTH - 188, 10, 178, 112)
         self._draw_glass_panel(
             powerup_rect,
-            base_rgba=(8, 16, 34, 172),
+            base_rgba=(8, 16, 34, 158),
             edge_rgba=(98, 166, 242, 132),
             highlight_rgba=(146, 214, 255, 24),
             radius=10,
         )
-        title = render_text_fit(self.small_font, "ACTIVE SYSTEMS", (190, 218, 248), powerup_rect.width - 28)
+        title = render_text_fit(self.small_font, "SYSTEMS", (190, 218, 248), powerup_rect.width - 28)
         self.screen.blit(title, (powerup_rect.left + 14, powerup_rect.top + 10))
         entries = [
             ("SHD", self.player.shield, self.player.shield_end, (118, 222, 255)),
@@ -1073,7 +1041,7 @@ class Game:
             y += 28
         if active_count == 0:
             self._draw_status_chip(
-                pygame.Rect(powerup_rect.left + 12, powerup_rect.top + 52, powerup_rect.width - 24, 24),
+                pygame.Rect(powerup_rect.left + 12, powerup_rect.top + 50, powerup_rect.width - 24, 24),
                 "NOMINAL",
                 accent=(92, 142, 202),
                 active=False,

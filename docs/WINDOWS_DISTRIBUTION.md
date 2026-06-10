@@ -14,6 +14,7 @@ Official references:
 ## Current Mitigations
 
 - Release builds use PyInstaller with `--noupx`.
+- Direct local spec builds should also keep `upx=False` if you generate or keep a PyInstaller spec file.
 - The release script writes SHA256 checksums:
   - `release/package/SHA256SUMS.txt` inside the packaged archive
   - `release/SHA256SUMS.txt` next to the archive
@@ -29,6 +30,8 @@ For public distribution, use one of these:
 - If Defender reports the file as malware or unwanted software, submit the clean build to Microsoft Security Intelligence for false-positive analysis.
 
 Checksums help users verify file integrity, but checksums do not replace signing and do not by themselves prevent SmartScreen blocks.
+
+Avoid repacking or compressing the executable after the build. UPX-packed or otherwise modified PyInstaller executables are more likely to look suspicious to endpoint security tools, and changing the file after signing invalidates trust.
 
 ## Optional Signing Hook
 

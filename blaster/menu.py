@@ -55,10 +55,10 @@ def _blend(c1, c2, t):
 
 
 def _draw_title_showcase(screen, panel, now, pulse):
-    bay = pygame.Rect(panel.right - 430, panel.top + 122, 382, 360)
+    bay = pygame.Rect(panel.right - 448, panel.top + 148, 406, 346)
     bay_surf = pygame.Surface((bay.width, bay.height), pygame.SRCALPHA)
-    bay_surf.fill((4, 10, 24, 130))
-    pygame.draw.rect(bay_surf, (90, 154, 236, 112), bay_surf.get_rect(), 1, border_radius=16)
+    bay_surf.fill((4, 10, 24, 158))
+    pygame.draw.rect(bay_surf, (104, 172, 248, 140), bay_surf.get_rect(), 1, border_radius=16)
 
     for x in range(18, bay.width, 28):
         alpha = 14 + (x // 28) % 2 * 8
@@ -67,9 +67,9 @@ def _draw_title_showcase(screen, panel, now, pulse):
         pygame.draw.line(bay_surf, (70, 130, 210, 16), (12, y), (bay.width - 12, y), 1)
 
     cx = bay.width // 2
-    cy = bay.height // 2 - 18
-    orbit_col = (94, 184, 255, int(42 + 26 * pulse))
-    for idx, radius in enumerate((58, 88, 118)):
+    cy = bay.height // 2 - 10
+    orbit_col = (104, 196, 255, int(48 + 30 * pulse))
+    for idx, radius in enumerate((62, 94, 126)):
         rect = pygame.Rect(cx - radius, cy - radius // 2, radius * 2, radius)
         pygame.draw.ellipse(bay_surf, orbit_col, rect, 1)
         dot_ang = now * (0.0015 + idx * 0.0003) + idx * 1.7
@@ -77,39 +77,39 @@ def _draw_title_showcase(screen, panel, now, pulse):
         dot_y = int(cy + math.sin(dot_ang) * (radius // 2))
         pygame.draw.circle(bay_surf, (255, 220, 132, 180), (dot_x, dot_y), 2)
 
-    ship = pygame.Surface((148, 168), pygame.SRCALPHA)
+    ship = pygame.Surface((162, 184), pygame.SRCALPHA)
     sx = ship.get_width() // 2
     ship_glow = pygame.Surface(ship.get_size(), pygame.SRCALPHA)
-    pygame.draw.ellipse(ship_glow, (72, 180, 255, 48), (20, 18, 108, 118))
+    pygame.draw.ellipse(ship_glow, (72, 180, 255, 58), (20, 18, 122, 134))
     ship.blit(ship_glow, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
 
-    left_wing = [(sx - 12, 68), (12, 106), (sx - 42, 138), (sx - 27, 84)]
-    right_wing = [(sx + 12, 68), (136, 106), (sx + 42, 138), (sx + 27, 84)]
-    hull = [(sx, 8), (sx + 38, 102), (sx, 148), (sx - 38, 102)]
+    left_wing = [(sx - 12, 72), (12, 114), (sx - 46, 154), (sx - 29, 90)]
+    right_wing = [(sx + 12, 72), (150, 114), (sx + 46, 154), (sx + 29, 90)]
+    hull = [(sx, 8), (sx + 42, 112), (sx, 164), (sx - 42, 112)]
     pygame.draw.polygon(ship, (24, 70, 134), left_wing)
     pygame.draw.polygon(ship, (24, 70, 134), right_wing)
     pygame.draw.polygon(ship, (112, 196, 255), left_wing, 2)
     pygame.draw.polygon(ship, (112, 196, 255), right_wing, 2)
     pygame.draw.polygon(ship, (42, 138, 232), hull)
     pygame.draw.polygon(ship, (186, 238, 255), hull, 2)
-    pygame.draw.polygon(ship, (12, 28, 56), [(sx, 26), (sx + 22, 94), (sx, 120), (sx - 22, 94)])
-    pygame.draw.ellipse(ship, (160, 238, 255), (sx - 13, 38, 26, 38))
-    pygame.draw.ellipse(ship, (238, 254, 255), (sx - 7, 46, 14, 22))
+    pygame.draw.polygon(ship, (12, 28, 56), [(sx, 28), (sx + 24, 102), (sx, 134), (sx - 24, 102)])
+    pygame.draw.ellipse(ship, (160, 238, 255), (sx - 14, 42, 28, 42))
+    pygame.draw.ellipse(ship, (238, 254, 255), (sx - 7, 51, 14, 24))
     flame_len = 20 + int(8 * pulse)
     for nozzle_x in (sx - 18, sx + 18):
-        pygame.draw.rect(ship, (42, 52, 84), (nozzle_x - 6, 136, 12, 12), border_radius=4)
+        pygame.draw.rect(ship, (42, 52, 84), (nozzle_x - 6, 152, 12, 12), border_radius=4)
         pygame.draw.polygon(
             ship,
             (255, 160, 70, 180),
-            [(nozzle_x - 6, 147), (nozzle_x + 6, 147), (nozzle_x, 147 + flame_len)],
+            [(nozzle_x - 6, 163), (nozzle_x + 6, 163), (nozzle_x, 163 + flame_len)],
         )
         pygame.draw.polygon(
             ship,
             (255, 238, 176, 220),
-            [(nozzle_x - 2, 147), (nozzle_x + 2, 147), (nozzle_x, 143 + flame_len)],
+            [(nozzle_x - 2, 163), (nozzle_x + 2, 163), (nozzle_x, 159 + flame_len)],
         )
     bob = int(math.sin(now * 0.0022) * 5)
-    bay_surf.blit(ship, (cx - ship.get_width() // 2, 58 + bob))
+    bay_surf.blit(ship, (cx - ship.get_width() // 2, 54 + bob))
 
     status_font = pygame.font.SysFont(None, 22)
     small = pygame.font.SysFont(None, 18)
@@ -140,8 +140,8 @@ def draw_menu(screen, font, title, items, selected_idx, dt=16, subtitle="", desc
     sh = screen.get_height()
     is_title = title == "Blaster"
 
-    panel_w = min(1040 if is_title else 700, max(840 if is_title else 480, sw - 140 if is_title else sw - 110))
-    panel_h = min(590 if is_title else 560, max(500 if is_title else 420, sh - 130 if is_title else sh - 106))
+    panel_w = min(1080 if is_title else 700, max(900 if is_title else 480, sw - 110 if is_title else sw - 110))
+    panel_h = min(600 if is_title else 560, max(520 if is_title else 420, sh - 96 if is_title else sh - 106))
     panel = pygame.Rect(sw // 2 - panel_w // 2, sh // 2 - panel_h // 2, panel_w, panel_h)
 
     shadow = pygame.Surface((panel.width + 26, panel.height + 26), pygame.SRCALPHA)
@@ -155,7 +155,8 @@ def draw_menu(screen, font, title, items, selected_idx, dt=16, subtitle="", desc
     glow_alpha = int(34 + 44 * pulse)
     pygame.draw.rect(glow, (94, 188, 255, glow_alpha), glow.get_rect(), 2, border_radius=16)
     panel_surf.blit(glow, (0, 0))
-    header = pygame.Surface((panel.width - 20, 64), pygame.SRCALPHA)
+    header_h = 104 if is_title else 64
+    header = pygame.Surface((panel.width - 20, header_h), pygame.SRCALPHA)
     for y in range(header.get_height()):
         t = y / max(1, header.get_height() - 1)
         col = _blend((48, 104, 192), (18, 44, 96), t)
@@ -164,33 +165,36 @@ def draw_menu(screen, font, title, items, selected_idx, dt=16, subtitle="", desc
     panel_surf.blit(header, (10, 10))
     screen.blit(panel_surf, panel.topleft)
 
-    title_max_width = panel.width - (500 if is_title else 80)
+    title_max_width = panel.width - (510 if is_title else 80)
     title_max_width = max(180, title_max_width)
-    title_shadow = render_text_fit(font, title, (10, 18, 36), title_max_width, shadow=False, outline=False)
-    title_col = (236, 245, min(255, 245 + int(8 * pulse)))
-    title_surf = render_text_fit(font, title, title_col, title_max_width)
+    title_font = pygame.font.SysFont(None, 86, bold=True) if is_title else font
+    display_title = "BLASTER" if is_title else title
+    title_shadow = render_text_fit(title_font, display_title, (10, 18, 36), title_max_width, shadow=False, outline=False)
+    title_col = (238, 248, min(255, 246 + int(9 * pulse)))
+    title_surf = render_text_fit(title_font, display_title, title_col, title_max_width)
     tx = panel.left + 42 if is_title else sw // 2 - title_surf.get_width() // 2
-    title_y = panel.top + 24
+    title_y = panel.top + (24 if is_title else 24)
     screen.blit(title_shadow, (tx + 3, title_y + 3))
     screen.blit(title_surf, (tx, title_y))
+    line_y = title_y + (76 if is_title else 34)
     pygame.draw.line(
         screen,
         (126, 190, 255, int(120 + 70 * breathe)),
-        (panel.left + 40, title_y + 34),
-        (panel.right - 40, title_y + 34),
+        (panel.left + 40, line_y),
+        (panel.right - 40, line_y),
         1,
     )
 
     if subtitle:
-        subtitle_chip = pygame.Surface((min(panel.width - 80, 470), 28), pygame.SRCALPHA)
+        subtitle_chip = pygame.Surface((min(panel.width - 80, 520 if is_title else 470), 30 if is_title else 28), pygame.SRCALPHA)
         subtitle_chip.fill((12, 26, 56, 166))
         pygame.draw.rect(subtitle_chip, (94, 150, 230, 120), subtitle_chip.get_rect(), 1, border_radius=8)
         sub = render_text_fit(font, subtitle, (204, 224, 250), subtitle_chip.get_width() - 28)
         chip_x = panel.left + 42 if is_title else sw // 2 - subtitle_chip.get_width() // 2
-        chip_y = title_y + 42
+        chip_y = title_y + (86 if is_title else 42)
         screen.blit(subtitle_chip, (chip_x, chip_y))
         sub_x = chip_x + 14 if is_title else sw // 2 - sub.get_width() // 2
-        screen.blit(sub, (sub_x, chip_y + 4))
+        screen.blit(sub, (sub_x, chip_y + (5 if is_title else 4)))
 
     if is_title:
         _draw_title_showcase(screen, panel, now, pulse)
@@ -198,7 +202,7 @@ def draw_menu(screen, font, title, items, selected_idx, dt=16, subtitle="", desc
     btn_w = 348 if is_title else panel.width - 108
     btn_h = 54 if is_title else 48
     row_gap = 64 if is_title else 56
-    base_y = panel.top + 164 if is_title else panel.top + 118
+    base_y = panel.top + 230 if is_title else panel.top + 118
     rects = []
     for i, item in enumerate(items):
         is_selected = i == selected_idx
