@@ -11,6 +11,35 @@ Official references:
 - Microsoft SmartScreen reputation for app developers: https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation
 - Microsoft Security Intelligence file submission: https://www.microsoft.com/wdsi/filesubmission
 
+## If Windows Blocks The Game
+
+Only use these steps if you downloaded the game from an official GitHub release and trust the source. Do not disable Windows Security globally.
+
+Before running the game, you can verify the downloaded file with the SHA256 checksum included in the release package.
+
+If Windows marks the extracted executable as downloaded from the internet:
+
+1. Extract `Blaster-windows-x64.zip`.
+2. Right-click `Blaster.exe` and open `Properties`.
+3. If the `Unblock` checkbox is visible, enable it and click `OK`.
+4. Run `Blaster.exe`.
+
+If Microsoft Defender SmartScreen shows a warning:
+
+1. Check that the file came from the official GitHub release.
+2. Click `More info`.
+3. Click `Run anyway`.
+
+If Windows Security quarantines `Blaster.exe`:
+
+1. Open `Windows Security`.
+2. Go to `Virus & threat protection`.
+3. Open `Protection history`.
+4. Select the `Blaster.exe` detection.
+5. Choose `Actions` -> `Allow on device`, only if you trust this release.
+
+Advanced local option: you can add the extracted Blaster folder as an exclusion in `Windows Security` -> `Virus & threat protection` -> `Manage settings` -> `Exclusions` -> `Add or remove exclusions` -> `Add an exclusion` -> `Folder`.
+
 ## Current Mitigations
 
 - Release builds use PyInstaller with `--noupx`.
