@@ -71,13 +71,29 @@ class CombatSystem:
 
     def resolve_player_bullet_hits(self, now):
         game = self.game
-        hits = pygame.sprite.groupcollide(game.enemies, game.bullets, False, False)
-        for enemy, hit_bullets in hits.items():
+        tactics = getattr(game, "ship_tactics", None)
+        if tactics is None:
+            hits = pygame.sprite.groupcollide(game.enemies, game.bullets, False, False)
+            results = hits.items()
+        else:
+            hits = pygame.sprite.groupcollide(
+                game.enemies,game.bullets,False,False,
+                lambda enemy,bullet: bullet.collides(enemy) if hasattr(bullet,"collides")
+                else enemy.rect.colliderect(bullet.rect),
+            )
+            # Upward piercing rounds spend their first distinct hit on the
+            # nearest hull even if a frame jump crosses two alien rectangles.
+            results = sorted(hits.items(),key=lambda pair:pair[0].rect.bottom,reverse=True)
+        for enemy, hit_bullets in results:
             if hasattr(enemy, "is_targetable") and not enemy.is_targetable():
                 continue
             processed_bullets = []
             for bullet in hit_bullets:
                 if not bullet.alive():
+                    continue
+                if tactics is not None and hasattr(bullet,"register_target"):
+                    if bullet.register_target(enemy,now):
+                        processed_bullets.append(bullet)
                     continue
                 processed_bullets.append(bullet)
                 if hasattr(bullet, "register_hit"):
@@ -86,6 +102,22 @@ class CombatSystem:
                     bullet.kill()
             if not processed_bullets:
                 continue
+            if tactics is not None and getattr(enemy,"is_tactical_boss",False):
+                blocks=[]
+                for bullet in processed_bullets:
+                    damage=max(1,int(getattr(bullet,"damage",1)))*game.player_bullet_damage
+                    blocked=enemy.resolve_impact(bullet,damage,now)
+                    blocks.append(blocked)
+                    game._emit_burst_fx(bullet.rect.center,kind="armor" if blocked else "impact",count=3)
+                if all(blocks):
+                    if enemy.cue_armor(now):
+                        game._play_sound("shield")
+                elif enemy.health > 0:
+                    game._play_sound("impact")
+                if enemy.health <= 0:
+                    game._handle_enemy_defeat(enemy,allow_powerup_drop=True)
+                continue
+
             hit_centers = [bullet.rect.center for bullet in processed_bullets]
             incoming = sum(max(1, int(getattr(bullet, "damage", 1))) for bullet in processed_bullets)
             incoming *= game.player_bullet_damage
@@ -96,6 +128,8 @@ class CombatSystem:
                 enemy.health -= incoming
             for center in hit_centers:
                 game._emit_burst_fx(center, kind="armor" if blocked else "impact", count=3)
+            if blocked or enemy.health > 0:
+                game._play_sound("shield" if blocked else "impact")
             if blocked:
                 ft = FloatingText(
                     enemy.rect.centerx,
@@ -116,10 +150,16 @@ class CombatSystem:
         if not hits:
             return False
 
+        tactics=getattr(game,"ship_tactics",None)
+        if tactics is not None and tactics.dash_active(now):
+            self.emit_invulnerability_glance(now)
+            return False
+
         if game.player.shield:
             for enemy in hits:
                 if getattr(enemy, "is_boss", False):
-                    enemy.health -= 3
+                    if not getattr(enemy,"is_tactical_boss",False):
+                        enemy.health -= 3
                     if enemy.health <= 0:
                         game._handle_enemy_defeat(enemy, allow_powerup_drop=False)
                     else:
@@ -130,7 +170,7 @@ class CombatSystem:
             game.floating.add(ft)
             game.all_sprites.add(ft)
             game._emit_burst_fx(game.player.rect.center, kind="shield", count=10)
-            game._play_sound("hit")
+            game._play_sound("shield")
             game._start_shake(2, duration_ms=80)
             return False
 
@@ -171,19 +211,34 @@ class CombatSystem:
                 kind="shield" if pu.ptype == "shield" else "impact",
                 count=8,
             )
-            game._play_sound("hit")
+            game._play_sound("pickup")
 
     def resolve_enemy_bullet_hits(self, now):
         game = self.game
-        enemy_bullet_hits = pygame.sprite.spritecollide(game.player, game.enemy_bullets, True)
+        tactics=getattr(game,"ship_tactics",None)
+        if tactics is None:
+            enemy_bullet_hits = pygame.sprite.spritecollide(game.player, game.enemy_bullets, True)
+        else:
+            enemy_bullet_hits = pygame.sprite.spritecollide(
+                game.player,game.enemy_bullets,True,
+                lambda player,bullet: bullet.hits_player(player) if hasattr(bullet,"hits_player")
+                else player.rect.colliderect(bullet.rect),
+            )
         if not enemy_bullet_hits:
             return False
+        if tactics is not None:
+            if tactics.dash_active(now):
+                self.emit_invulnerability_glance(now)
+                return False
+            if tactics.try_block(now,count=len(enemy_bullet_hits)):
+                return False
 
         if game.player.shield:
             ft = FloatingText(game.player.rect.centerx, game.player.rect.top, "DEFLECT", (170, 235, 255), lifetime=700)
             game.floating.add(ft)
             game.all_sprites.add(ft)
             game._emit_burst_fx(game.player.rect.center, kind="shield", count=8)
+            game._play_sound("shield")
             game._start_shake(1, duration_ms=70)
             return False
 

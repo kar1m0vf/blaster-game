@@ -13,3 +13,6 @@ release/
 *.spec
 .pytest_cache/
 docs/DEVELOPMENT.md
+
+!packaging/Blaster-Release.spec
+release-output/

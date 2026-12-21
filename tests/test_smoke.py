@@ -59,6 +59,5 @@ def test_render_text_fit_respects_max_width():
 
 
 def test_release_build_disables_upx():
-    build_script = (Path(__file__).resolve().parents[1] / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
-
-    assert "--noupx" in build_script
+    spec = (Path(__file__).resolve().parents[1] / "packaging" / "Blaster-Release.spec").read_text(encoding="utf-8")
+    assert spec.replace(" ", "").count("upx=False") >= 2

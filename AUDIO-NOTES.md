@@ -1,0 +1,9 @@
+# Orbital Descent — Riven Orbit music
+
+The 1:58.400 score is an original longer arrangement of Blaster's recorded-orchestra audition. The phrases begin with exposed cello and viola, grow into a wider texture, and return to the opening. The regular loop is all strings. The boss layer adds higher viola, tremolo cello and restrained timpani, in the same timeline and tonal center; it is an addition to the first track, not an alternate full mix. Gameplay shots and other effects are separate.
+
+- `blaster/art/audio/riven/orbit_strings.ogg`: base string section.
+- `blaster/art/audio/riven/orbit_boss.ogg`: synchronized additive boss section. Each stem is stereo, 44.1 kHz, 5,221,440 decoded samples per channel. Both files make one exact 118.400-second loop. Total encoded size is about 2.24 MiB.
+- Recorded instruments: [Versilian Studios' VS Chamber Orchestra 2 Community Edition](https://github.com/sgossner/VSCO-2-CE), recorded by Sam Gossner and Simon Dalzell, sample cutting by Elan Hickler/Soundemote; original instrument recordings are [CC0 1.0](https://github.com/sgossner/VSCO-2-CE/blob/master/LICENSE). The arrangement is new. No Star Wars recording, cue, or melody is used.
+- Offline regeneration: install NumPy and SciPy and supply a local FFmpeg build that supports libvorbis. Fetch the upstream `Strings/` and `Percussion/` sources, retaining their directory names, then run `python tools/render_orbit_orchestra.py --samples PATH_TO_VSCO2_CE`. The relevant regions and orchestration are built into the script. The source snapshot is [VSCO-2-CE 440300901dfe9275fd84e0b7763af1f8443ae62e](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e).
+- The game only reads the finished Ogg files. Raw sample recordings and authoring dependencies are not bundled and are not needed to play.

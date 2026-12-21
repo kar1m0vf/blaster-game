@@ -1,0 +1,23 @@
+КАК ПОСМОТРЕТЬ
+Распакуй всю папку. Если установлен Python, открой в этой папке терминал:
+  python -m pip install pygame==2.6.1
+  python play_boss_preview.py
+Это сразу запустит настоящий бой с первым боссом. Пробел: огонь, A / D или стрелки: движение.
+Esc: пауза. Чтобы сыграть с начала кампании, запусти python run_game.py.
+В Windows можно писать py вместо python. Устанавливать .exe не нужно.
+
+BLASTER  /  RIVEN ORBIT
+Private art study for Kamil Kerimov. Based on original Python/Pygame Blaster 4af8320.
+
+Requirements: Python 3 plus pygame. In a terminal in the extracted folder:
+  python -m pip install pygame==2.6.1
+  python play_boss_preview.py
+The preview shortcut skips directly to the original first boss using your current ship.
+To play the full original campaign with the new first-boss art: python run_game.py.
+Arrow keys or A/D: move. Space: fire. Escape: pause. F11: display mode.
+
+Only the first boss encounter (wave 4) has this art. All other encounters, original controls,
+state/physics, damage, enemy patterns, scores, audio and difficulty remain the classic game.
+The moon, sky, tether and wreck are separate depth layers. Haze and dust drift in play,
+and the armor and backdrop react to the current warning and its brief reflected afterglow.
+Bundled artwork needs no new runtime dependencies. No executable or online services.

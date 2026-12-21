@@ -7,16 +7,22 @@ import pygame
 
 from . import menu
 from . import settings
-from .assets import ensure_sounds, load_sounds, load_window_icon, set_sounds_volume
+from .assets import load_window_icon
+from .riven_audio import RivenAudio
+from .riven_orbit import RivenOrbit
+from .riven_type import display_surface
+from . import orbit_sprites as orbit_art
+from .battle_relay import BattleNotice, draw_battle_relay, draw_ship_destroyed
 from .combat import CombatSystem
-from .entities import BossEnemy, Enemy, Explosion, FloatingText, Particle, Player, PowerUp, ShooterEnemy
+from .entities import BossEnemy, Bullet, Enemy, EnemyBullet, Explosion, FloatingText, Particle, Player, PowerUp, ShooterEnemy
 from .storage import (
     add_highscore,
+    load_highscores,
     load_user_settings,
     normalize_player_name,
     save_user_settings,
 )
-from .ui import clear_background_cache, draw_background, draw_text, make_stars, render_text_fit, ui_microtext
+from .ui import advance_star, clear_background_cache, draw_background, draw_text, make_stars, render_text_fit, ui_microtext
 
 
 SHIP_LOADOUTS = (
@@ -80,9 +86,9 @@ _ORIGINAL_EVENT_GET = pygame.event.get
 
 class Game:
     def __init__(self):
+        pygame.mixer.pre_init(44100, -16, 2, 512)
         pygame.init()
         try:
-            pygame.mixer.pre_init(44100, -16, 1, 1024)
             pygame.mixer.init()
         except pygame.error:
             pass
@@ -110,10 +116,8 @@ class Game:
         self.replay_last_capture_at = 0
         self.combat = CombatSystem(self)
 
-        base_dir = os.path.dirname(__file__)
-        ensure_sounds(dest_dir=base_dir)
-        self.sounds = load_sounds(dest_dir=base_dir)
-        set_sounds_volume(self.master_volume)
+        self.riven_audio = RivenAudio(self.master_volume, self.music_enabled)
+        self.riven_audio.set_volume(self.master_volume)
 
         self.joystick = None
         try:
@@ -198,6 +202,7 @@ class Game:
         self.combo_timeout_ms = 2800
         self.combo_last_kill_at = 0
         self.engine_fx_last_at = 0
+        self._orbit_muzzle = ()
         self.damage_flash_until = 0
         self.combat.reset_round_state()
         self.replay_frames.clear()
@@ -220,6 +225,7 @@ class Game:
         settings.set_show_fps(prefs.get("show_fps", settings.SHOW_FPS))
         self.selected_ship_id = self._ship_loadout(prefs.get("selected_ship", self.selected_ship_id))["id"]
         self.master_volume = float(prefs.get("master_volume", 0.6))
+        self.music_enabled = prefs.get("music_enabled", True)
         self.fullscreen = bool(prefs.get("fullscreen", True))
         clear_background_cache()
 
@@ -229,6 +235,7 @@ class Game:
                 "difficulty": settings.DIFFICULTY,
                 "visual_quality": settings.VISUAL_QUALITY,
                 "master_volume": self.master_volume,
+                "music_enabled": self.music_enabled,
                 "fullscreen": self.fullscreen,
                 "fps_cap": settings.FPS,
                 "show_fps": settings.SHOW_FPS,
@@ -252,9 +259,11 @@ class Game:
 
     def _recalculate_present_rect(self):
         if self.display_surface is None:
+            self._present_window_size = None
             self.present_rect = pygame.Rect(0, 0, settings.WIDTH, settings.HEIGHT)
             return
         display_w, display_h = self.display_surface.get_size()
+        self._present_window_size = display_w, display_h
         scale = min(display_w / settings.WIDTH, display_h / settings.HEIGHT)
         target_w = max(1, int(settings.WIDTH * scale))
         target_h = max(1, int(settings.HEIGHT * scale))
@@ -264,6 +273,17 @@ class Game:
             target_w,
             target_h,
         )
+
+    def _sync_present_geometry(self):
+        # SDL can resize a live window while any nested menu owns the event
+        # loop. Refit the existing logical surface without resetting the battle.
+        surface = pygame.display.get_surface()
+        if surface is not None and (
+            surface is not self.display_surface
+            or surface.get_size() != getattr(self, "_present_window_size", None)
+        ):
+            self.display_surface = surface
+            self._recalculate_present_rect()
 
     def _display_to_logical_pos(self, pos):
         x, y = pos
@@ -278,6 +298,7 @@ class Game:
 
     def _mapped_event_get(self, *args, **kwargs):
         events = _ORIGINAL_EVENT_GET(*args, **kwargs)
+        self._sync_present_geometry()
         if self.display_surface is None:
             return events
         for event in events:
@@ -289,6 +310,7 @@ class Game:
         return events
 
     def _present(self, *args, **kwargs):
+        self._sync_present_geometry()
         if self.display_surface is None or self.screen is None:
             return _ORIGINAL_DISPLAY_FLIP()
         self.display_surface.fill((0, 0, 0))
@@ -420,12 +442,14 @@ class Game:
             return
         self.wave_locked_by_shooters = False
         self._set_spawn_timer(self.current_spawn_time)
-        ft = FloatingText(
+        ft = BattleNotice(
             settings.WIDTH // 2,
             120,
             "Enemy wave incoming!",
             color=(255, 216, 146),
             lifetime=1100,
+            topic="incoming",
+            headline="ENEMIES INCOMING",
         )
         self.floating.add(ft)
         self.all_sprites.add(ft)
@@ -441,16 +465,22 @@ class Game:
         if announce:
             title = f"Boss Wave {self.wave}" if self._is_boss_wave() else f"Wave {self.wave}"
             color = (255, 170, 120) if self._is_boss_wave() else (160, 230, 255)
-            ft = FloatingText(settings.WIDTH // 2, 92, title, color=color, lifetime=1300)
+            ft = BattleNotice(
+                settings.WIDTH // 2, 92, title,
+                color=color, lifetime=1300, topic="wave", headline=title.upper(),
+            )
             self.floating.add(ft)
             self.all_sprites.add(ft)
             sector = self._run_sector_for_wave()
-            sector_text = FloatingText(
+            sector_name = self._run_sector_name(sector)
+            sector_text = BattleNotice(
                 settings.WIDTH // 2,
                 120,
-                f"Sector {sector}: {self._run_sector_name(sector)}",
+                f"Sector {sector}: {sector_name}",
                 color=(150, 210, 255),
                 lifetime=1050,
+                topic="wave",
+                detail=f"Sector {sector:02d}  /  {sector_name}",
             )
             self.floating.add(sector_text)
             self.all_sprites.add(sector_text)
@@ -475,12 +505,15 @@ class Game:
         self._start_wave(announce=True, start_timers=self.round_active)
         next_sector = self._run_sector_for_wave(self.wave)
         if next_sector != previous_sector:
-            ft = FloatingText(
+            sector_name = self._run_sector_name(next_sector)
+            ft = BattleNotice(
                 settings.WIDTH // 2,
                 148,
-                f"Entering {self._run_sector_name(next_sector)}",
+                f"Entering {sector_name}",
                 color=(255, 226, 146),
                 lifetime=1500,
+                topic="wave",
+                detail=f"Entering {sector_name}",
             )
             self.floating.add(ft)
             self.all_sprites.add(ft)
@@ -579,14 +612,17 @@ class Game:
             self._emit_burst_fx(enemy.rect.center, kind="elite", count=12)
         else:
             self._emit_burst_fx(enemy.rect.center, kind="enemy", count=8)
-        self._play_sound("explosion")
+        self._play_sound("boss_break" if is_boss else "explosion")
 
         if is_boss:
             self.boss_active = False
             self.pending_wave_advance = True
             self.wave_kills = self.wave_target_kills
             self._start_shake(6, duration_ms=180)
-            ft = FloatingText(settings.WIDTH // 2, 120, "Boss Defeated!", color=(255, 205, 135), lifetime=1300)
+            ft = BattleNotice(
+                settings.WIDTH // 2, 120, "Boss Defeated!",
+                color=(255, 205, 135), lifetime=1300, topic="defeat", headline="BOSS DEFEATED",
+            )
             self.floating.add(ft)
             self.all_sprites.add(ft)
         else:
@@ -629,7 +665,11 @@ class Game:
                     self.pending_wave_advance = True
                     self._set_spawn_timer(0)
                     self._reset_combo(show_text=False)
-                    ft = FloatingText(settings.WIDTH // 2, 96, "Wave complete! Clear remaining enemies.", color=(170, 225, 255), lifetime=1300)
+                    ft = BattleNotice(
+                        settings.WIDTH // 2, 96, "Wave complete! Clear remaining enemies.",
+                        color=(170, 225, 255), lifetime=1300, topic="clear",
+                        headline="WAVE COMPLETE", detail="Clear remaining enemies.",
+                    )
                     self.floating.add(ft)
                     self.all_sprites.add(ft)
         enemy.kill()
@@ -676,7 +716,8 @@ class Game:
         settings.set_show_fps(True)
         self.selected_ship_id = SHIP_LOADOUTS[0]["id"]
         self.master_volume = 0.6
-        set_sounds_volume(self.master_volume)
+        self.music_enabled = self.riven_audio.music_enabled = True
+        self.riven_audio.set_volume(self.master_volume)
         self.fullscreen = True
         self._apply_display_mode()
         self._handle_window_change()
@@ -708,12 +749,11 @@ class Game:
         )
 
     def _play_sound(self, key):
-        sound = self.sounds.get(key)
-        if sound:
-            try:
-                sound.play()
-            except pygame.error:
-                pass
+        if key == "shot":
+            key = {"interceptor":"twin_pulse", "vanguard":"plasma", "lancer":"rail"}.get(self.selected_ship_id, "twin_pulse")
+        elif key == "hit":
+            key = "hull"
+        self.riven_audio.play(key)
 
     def _draw_glass_panel(
         self,
@@ -785,7 +825,8 @@ class Game:
                     self.player.rect.centerx + offset + jitter,
                     self.player.rect.bottom - 8,
                     vel=(random.uniform(-0.26, 0.26), random.uniform(1.4, 2.35)),
-                    color=random.choice(((86, 194, 255), (255, 168, 78), (255, 226, 146))),
+                    color=random.choice((orbit_art.ACCENTS.get(self.player.style, orbit_art.ICE),
+                                         (199, 119, 68), (234, 196, 143))),
                     life=base_life + random.randint(-45, 60),
                     size=random.randint(2, 4),
                     shape="soft",
@@ -793,6 +834,8 @@ class Game:
             )
 
     def _emit_muzzle_fx(self, fired):
+        self._orbit_muzzle = tuple(shot.rect.centerx-self.player.rect.centerx
+                                  for shot in self.bullets.sprites()[-fired:]) if fired else ()
         offsets = (-8, 8) if fired >= 2 else (0,)
         for offset in offsets:
             origin = (self.player.rect.centerx + offset, self.player.rect.top + 6)
@@ -801,10 +844,10 @@ class Game:
                     origin[0],
                     origin[1],
                     vel=(0, -1.4),
-                    color=(164, 236, 255),
+                    color=orbit_art.ACCENTS.get(self.player.style, orbit_art.ICE),
                     life=145,
                     size=5,
-                    shape="ring",
+                    shape="soft",
                 )
             )
             for _ in range(2):
@@ -829,13 +872,13 @@ class Game:
         if count <= 0:
             return
         palettes = {
-            "impact": ((156, 238, 255), (255, 238, 174), (92, 196, 255)),
-            "armor": ((172, 248, 255), (224, 255, 255), (126, 220, 255)),
-            "enemy": ((255, 112, 128), (255, 196, 110), (255, 238, 170)),
-            "elite": ((255, 178, 82), (255, 238, 156), (176, 228, 255)),
-            "boss": ((255, 96, 132), (255, 206, 150), (222, 132, 255)),
-            "shield": ((126, 236, 255), (236, 255, 255), (110, 190, 255)),
-            "player": ((255, 122, 104), (255, 226, 144), (118, 214, 255)),
+            "impact": ((204, 219, 214), (255, 212, 157), (134, 157, 172)),
+            "armor": ((176, 194, 200), (235, 231, 189), (143, 174, 187)),
+            "enemy": ((226, 111, 83), (233, 175, 120), (243, 211, 170)),
+            "elite": ((240, 150, 83), (255, 224, 156), (153, 172, 181)),
+            "boss": ((239, 110, 78), (255, 206, 144), (180, 117, 126)),
+            "shield": ((129, 209, 181), (236, 245, 229), (154, 191, 191)),
+            "player": ((244, 128, 86), (246, 208, 148), (144, 184, 184)),
         }
         palette = palettes.get(kind, palettes["impact"])
         cx, cy = center
@@ -928,7 +971,7 @@ class Game:
             highlight_rgba=(144, 216, 255, 34),
             radius=10,
         )
-        self._draw_text_shadow(self.font, f"{self.score:08d}", 22, 18, (244, 250, 255))
+        self._draw_text_shadow(self.font, f"{self.score:d}", 22, 18, (244, 250, 255))
         score_label = render_text_fit(self.small_font, "SCORE", (132, 196, 246), 82)
         self.screen.blit(score_label, (230, 20))
 
@@ -1217,6 +1260,9 @@ class Game:
         return 1.0 + steps * 0.2
 
     def _reset_combo(self, show_text=False):
+        tactics = getattr(self, "ship_tactics", None)
+        if tactics is not None:
+            tactics.clear_combo_protection()
         if self.combo_chain <= 0:
             self.combo_chain = 0
             self.combo_multiplier = 1.0
@@ -1239,7 +1285,9 @@ class Game:
             self.all_sprites.add(ft)
 
     def _register_combo_kill(self, now):
-        if self.combo_last_kill_at and now - self.combo_last_kill_at > self.combo_timeout_ms:
+        tactics = getattr(self, "ship_tactics", None)
+        protected = tactics is not None and tactics.combo_protected(now)
+        if not protected and self.combo_last_kill_at and now - self.combo_last_kill_at > self.combo_timeout_ms:
             self.combo_chain = 0
             self.combo_multiplier = 1.0
         self.combo_chain += 1
@@ -1258,6 +1306,9 @@ class Game:
             self.all_sprites.add(ft)
 
     def _update_combo_timeout(self, now):
+        tactics = getattr(self, "ship_tactics", None)
+        if tactics is not None and tactics.combo_protected(now):
+            return
         if self.combo_chain <= 0 or self.combo_last_kill_at <= 0:
             return
         if now - self.combo_last_kill_at > self.combo_timeout_ms:
@@ -1359,7 +1410,7 @@ class Game:
         )
         self.floating.add(ft)
         self.all_sprites.add(ft)
-        self._play_sound("hit")
+        self._play_sound("pickup")
 
     def _upgrade_selection_screen(self):
         choices = self._roll_upgrade_choices()
@@ -1566,25 +1617,21 @@ class Game:
                         self._set_selected_ship(SHIP_LOADOUTS[selected]["id"])
                         return "selected"
 
-            draw_background(self.screen, self.stars, max(1, int(dt * 0.55)))
+            self._draw_orbit_backdrop(max(1, int(dt * 0.55)), now, None, settings.WIDTH//2)
             overlay = pygame.Surface((settings.WIDTH, settings.HEIGHT), pygame.SRCALPHA)
-            overlay.fill((3, 7, 18, 144))
+            overlay.fill((7, 8, 12, 128))
             self.screen.blit(overlay, (0, 0))
 
             title_panel = pygame.Rect(settings.WIDTH // 2 - 390, 54, 780, 112)
-            self._draw_glass_panel(
-                title_panel,
-                base_rgba=(8, 16, 34, 188),
-                edge_rgba=(98, 158, 240, 144),
-                highlight_rgba=(126, 194, 255, 24),
-                radius=14,
-            )
+            pygame.draw.line(self.screen, (125,106,89), (title_panel.left+29,title_panel.bottom-18), (title_panel.right-29,title_panel.bottom-18))
             title_font = pygame.font.SysFont(None, 46)
-            title = render_text_fit(title_font, "Select Ship Frame", (240, 248, 255), title_panel.width - 56)
+            custom_title = display_surface("SELECT SHIP FRAME", (239, 225, 203), 46,
+                                           width=title_panel.width-56, height=37)
+            title = custom_title or render_text_fit(title_font, "Select Ship Frame", (240, 248, 255), title_panel.width - 56)
             subtitle = render_text_fit(
                 self.small_font,
-                "Local profile loadout - no online account required",
-                (176, 206, 238),
+                "Three airframes, three weapon systems",
+                (187, 182, 167),
                 title_panel.width - 56,
             )
             self.screen.blit(title, (settings.WIDTH // 2 - title.get_width() // 2, title_panel.top + 18))
@@ -1593,38 +1640,43 @@ class Game:
             for idx, loadout in enumerate(SHIP_LOADOUTS):
                 rect = card_rects[idx]
                 active = idx == selected
-                accent = loadout["accent"]
+                accent = orbit_art.ACCENTS[loadout["id"]]
                 card = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
-                card.fill((8, 16, 34, 230))
+                card.fill((17, 18, 24, 218))
                 if active:
-                    pygame.draw.rect(card, (*accent, 50), card.get_rect(), border_radius=16)
-                pygame.draw.rect(card, accent if active else (84, 128, 196), card.get_rect(), 2 if active else 1, border_radius=16)
+                    card.fill((31,29,32,228))
+                pygame.draw.rect(card, accent if active else (92, 83, 77), card.get_rect(), 2 if active else 1, border_radius=16)
                 pygame.draw.rect(card, (*accent, 190 if active else 110), pygame.Rect(0, 0, rect.width, 6), border_radius=4)
 
                 label = render_text_fit(self.notice_font, loadout["rarity"], accent, rect.width - 88)
                 key = render_text_fit(self.small_font, str(idx + 1), (230, 242, 255), 24)
                 card.blit(label, (22, 22))
                 key_rect = pygame.Rect(rect.width - 48, 18, 30, 30)
-                pygame.draw.rect(card, (4, 10, 22, 190), key_rect, border_radius=8)
+                pygame.draw.rect(card, (8, 10, 14, 196), key_rect, border_radius=8)
                 pygame.draw.rect(card, (*accent, 140), key_rect, 1, border_radius=8)
                 card.blit(key, (key_rect.centerx - key.get_width() // 2, key_rect.centery - key.get_height() // 2))
 
-                preview = Player(width=82, height=94, style=loadout["id"]).image
-                bob = int(math.sin(now * 0.002 + idx) * 5)
-                glow = pygame.Surface((150, 140), pygame.SRCALPHA)
-                pygame.draw.ellipse(glow, (*accent, 34), glow.get_rect())
-                card.blit(glow, (rect.width // 2 - 75, 62 + bob), special_flags=pygame.BLEND_RGBA_ADD)
-                card.blit(preview, (rect.width // 2 - preview.get_width() // 2, 82 + bob))
+                preview = orbit_art.ship_frame(loadout["id"], (now//120)%3, 2 if active else 0, (116,130))
+                bob = int(math.sin(now * 0.002 + idx) * 4)
+                # Dotted hull reference ticks under the actual sprite instead of a lamp disc.
+                for y in (66, 176):
+                    pygame.draw.line(card, (92,80,73), (38,y),(102,y))
+                    pygame.draw.line(card, (92,80,73), (228,y),(292,y))
+                card.blit(preview, (rect.width // 2 - preview.get_width() // 2, 60 + bob))
 
-                name = render_text_fit(self.font, loadout["name"], (240, 248, 255), rect.width - 44)
-                role = render_text_fit(self.small_font, loadout["role"], (194, 220, 248), rect.width - 44)
+                name = (display_surface(loadout["name"].upper(), (238, 222, 199), 31,
+                                        width=rect.width-44, height=25)
+                        or render_text_fit(self.font, loadout["name"], (240, 248, 255), rect.width - 44))
+                role = render_text_fit(self.small_font, loadout["role"], (205, 209, 205), rect.width - 44)
                 weapon = render_text_fit(self.notice_font, loadout["weapon"], accent, rect.width - 44)
-                desc = render_text_fit(self.notice_font, loadout["desc"], (188, 210, 238), rect.width - 44)
+                chunks=loadout["desc"].split(", ",1)
+                desc_lines=[render_text_fit(self.notice_font,line+("," if i==0 and len(chunks)>1 else ""), (190,190,183),rect.width-44) for i,line in enumerate(chunks)]
                 card.blit(name, (22, 198))
                 card.blit(role, (22, 232))
                 card.blit(weapon, (22, 254))
-                pygame.draw.line(card, (94, 142, 210, 120), (22, 262), (rect.width - 22, 262), 1)
-                card.blit(desc, (22, 278))
+                pygame.draw.line(card, (115, 102, 92, 120), (22, 273), (rect.width - 22, 273), 1)
+                for i,line in enumerate(desc_lines):
+                    card.blit(line, (22, 280+14*i))
 
                 stats = [
                     ("SPD", f"{settings.PLAYER_SPEED + loadout['speed_bonus']:.1f}"),
@@ -1636,9 +1688,9 @@ class Game:
                 sy = 318
                 for stat_label, value in stats:
                     stat_rect = pygame.Rect(sx, sy, 66, 32)
-                    pygame.draw.rect(card, (5, 12, 26, 180), stat_rect, border_radius=8)
+                    pygame.draw.rect(card, (10, 12, 17, 208), stat_rect, border_radius=8)
                     pygame.draw.rect(card, (*accent, 95), stat_rect, 1, border_radius=8)
-                    cap = render_text_fit(self.notice_font, stat_label, (148, 178, 212), stat_rect.width - 8)
+                    cap = render_text_fit(self.notice_font, stat_label, (166, 164, 166), stat_rect.width - 8)
                     val = render_text_fit(self.small_font, value, (230, 242, 255), stat_rect.width - 8)
                     card.blit(cap, (stat_rect.centerx - cap.get_width() // 2, stat_rect.y + 3))
                     card.blit(val, (stat_rect.centerx - val.get_width() // 2, stat_rect.y + 15))
@@ -1760,19 +1812,21 @@ class Game:
                     self.player.image.set_alpha(original_alpha if original_alpha is not None else 255)
                     return "quit"
 
+            now = pygame.time.get_ticks()
             self.explosions.update(dt)
             self.floating.update(dt)
-            draw_background(self.screen, self.stars, dt)
+            treatment = self._draw_orbit_backdrop(dt, now, self._boss_from_enemies(), self.player.rect.centerx)
             cam_x, cam_y = self._consume_camera_offset(dt)
+            pulse = 0.5 + 0.5 * math.sin(now * 0.018)
+            draw_ship_destroyed(self.screen, (180 + 75 * pulse)/255, orbit=treatment is not None)
             for sprite in self._sorted_world_sprites():
-                if sprite is self.player:
+                if sprite is self.player or isinstance(sprite, BattleNotice):
                     continue
-                self.screen.blit(sprite.image, sprite.rect.move(cam_x, cam_y))
+                if treatment is None:
+                    self.screen.blit(sprite.image, sprite.rect.move(cam_x, cam_y))
+                else:
+                    self._draw_orbit_sprite(sprite,treatment,cam_x,cam_y,now)
 
-            pulse = 0.5 + 0.5 * math.sin(pygame.time.get_ticks() * 0.018)
-            msg = render_text_fit(self.font, "Ship Destroyed", (255, 196, 168), settings.WIDTH - 80)
-            msg.set_alpha(int(180 + 75 * pulse))
-            self.screen.blit(msg, (settings.WIDTH // 2 - msg.get_width() // 2, settings.HEIGHT // 2 + 38))
             pygame.display.flip()
 
         self.player.image.set_alpha(original_alpha if original_alpha is not None else 255)
@@ -1781,7 +1835,8 @@ class Game:
     def _finish_game_over_with_animation(self):
         self._capture_replay_frame(pygame.time.get_ticks())
         self._stop_round_timers()
-        self._play_sound("gameover")
+        self.riven_audio.stop_score()
+        self._play_sound("defeat")
         animation_result = self._play_player_death_animation()
         if animation_result == "quit":
             return self._finish_round("quit")
@@ -1924,29 +1979,107 @@ class Game:
                     max_width=bar_w - 160,
                 )
 
+    def _draw_orbit_backdrop(self, dt, now, boss, player_x):
+        if not hasattr(self, "_riven_orbit"):
+            try:
+                self._riven_orbit = RivenOrbit(self.screen.get_size())
+            except (FileNotFoundError, pygame.error):
+                self._riven_orbit = None
+        treatment = self._riven_orbit
+        if treatment is None:
+            draw_background(self.screen, self.stars, dt)
+        else:
+            # Preserve exactly the same classic star update and global RNG draws.
+            for star in self.stars:
+                advance_star(star, *self.screen.get_size(), now, dt)
+            treatment.background(self.screen, boss, player_x, now)
+        return treatment
+
+    def _draw_orbit_sprite(self, sprite, treatment, dx, dy, now):
+        box = sprite.rect.move(dx,dy)
+        if isinstance(sprite, Player):
+            heat=min(5,round(treatment.afterglow*5))
+            image=orbit_art.ship_frame(sprite.style,sprite._frame_idx,heat,box.size)
+            if self.combat.player_is_invulnerable(now):
+                image=image.copy()
+                image.set_alpha(112 if (now//75)%4 in (0,2) else 220)
+        elif isinstance(sprite,BossEnemy):
+            image=orbit_art.carrier_frame(sprite.phase,sprite._frame_idx,
+                                           round(treatment.afterglow*6), self.wave>=8)
+        elif isinstance(sprite,(Enemy,ShooterEnemy)):
+            kind=getattr(sprite,"etype","gunner")
+            cycle=getattr(sprite,"_frame_idx",(now//130)%3)%3
+            base=orbit_art.foe_frame(kind,cycle,getattr(sprite,"is_elite",False))
+            image=pygame.transform.scale(base,box.size)
+            alpha=sprite.image.get_alpha()
+            if alpha not in (255,None):
+                image.set_alpha(alpha)
+        elif isinstance(sprite,(Bullet,EnemyBullet)):
+            kind=sprite.variant if isinstance(sprite,Bullet) else "hostile"
+            image=orbit_art.shot_frame(kind,box.size,(now//56)%3)
+        else:
+            self.combat.draw_world_sprite(sprite,cam_x=dx,cam_y=dy,now=now)
+            return
+        self.screen.blit(image,box)
+        if isinstance(sprite,Enemy):
+            # Keep spawn-ready and armor-hit feedback without using the old sprite pixels.
+            deadline=max(sprite._depth_ready_flash_until,sprite._armor_flash_until)
+            if now<deadline and box.width>=15:
+                timer=min(1.,(deadline-now)/230)
+                col=orbit_art.mix(orbit_art.STEEL,orbit_art.PEARL,timer)
+                pygame.draw.arc(self.screen,col,box.inflate(-2,-2),.3,2.8,1)
+
     def _draw_gameplay_frame(self, dt, now):
-        draw_background(self.screen, self.stars, dt)
+        tactics=getattr(self,"ship_tactics",None)
+        boss=self._boss_from_enemies()
+        treatment=self._draw_orbit_backdrop(dt, now, boss, self.player.rect.centerx)
         cam_x, cam_y = self._consume_camera_offset(dt)
+        if tactics is not None:
+            self._draw_tactical_backdrop(self.screen,boss,cam_x,cam_y,now)
         self._draw_depth_entry_wakes(now, cam_x=cam_x, cam_y=cam_y)
 
         if settings.BULLET_TRAIL_LENGTH > 0:
             for bullet in self.bullets:
-                self._draw_player_bullet_trail(bullet, cam_x=cam_x, cam_y=cam_y)
+                if treatment is None:
+                    self._draw_player_bullet_trail(bullet, cam_x=cam_x, cam_y=cam_y)
+                else:
+                    orbit_art.trail(self.screen, bullet, cam_x, cam_y)
 
-        world_sprites = self._sorted_world_sprites()
+        # Pin major messages to a fixed peripheral HUD slot; ships still draw
+        # above it, so an enemy entering from the edge never disappears behind it.
+        draw_battle_relay(self.screen, self.floating, now, orbit=treatment is not None)
+        world_sprites = [sprite for sprite in self._sorted_world_sprites()
+                         if not isinstance(sprite, BattleNotice)]
         for sprite in world_sprites:
             self._draw_sprite_depth_shadow(sprite, cam_x=cam_x, cam_y=cam_y)
         for effect in tuple(self.effects):
             self.screen.blit(effect.image, effect.rect.move(cam_x, cam_y))
+        if tactics is not None:
+            tactics.draw_world(self.screen,now,cam_x=cam_x,cam_y=cam_y)
         for sprite in world_sprites:
-            self.combat.draw_world_sprite(sprite, cam_x=cam_x, cam_y=cam_y, now=now)
+            if treatment is not None:
+                self._draw_orbit_sprite(sprite,treatment,cam_x,cam_y,now)
+            else:
+                self.combat.draw_world_sprite(sprite, cam_x=cam_x, cam_y=cam_y, now=now)
+        if treatment is not None:
+            orbit_art.muzzle(self.screen,self.player,now,self._orbit_muzzle,cam_x,cam_y)
         if self.player.shield:
             self.player.draw_shield(self.screen, cam_x=cam_x, cam_y=cam_y, now=now)
 
-        self._draw_boss_combat_overlay(self._boss_from_enemies(), cam_x, cam_y, now)
-        self._draw_damage_flash(now)
-        self._draw_modern_hud(now)
-        self._draw_boss_status_panel(now)
+        if treatment is not None:
+            if boss is not None:
+                treatment.warning(self.screen, boss, cam_x, cam_y, now)
+            self._draw_damage_flash(now)
+            treatment.hud(self, boss, now)
+        else:
+            self._draw_boss_combat_overlay(boss, cam_x, cam_y, now)
+            self._draw_damage_flash(now)
+            self._draw_modern_hud(now)
+            self._draw_boss_status_panel(now)
+
+        if tactics is not None:
+            self._draw_tactical_foreground(self.screen,boss,cam_x,cam_y,now)
+            tactics.draw_hud(self.screen,now)
 
     def _choose_depth_lane(self):
         lanes = (-2, -1, 0, 1, 2)
@@ -1962,6 +2095,9 @@ class Game:
         return random.choice(candidates)
 
     def _finish_round(self, outcome):
+        self.riven_audio.stop_score()
+        if outcome == "victory":
+            self._play_sound("clear")
         self.running = False
         self.round_active = False
         self._stop_round_timers()
@@ -1969,7 +2105,12 @@ class Game:
 
     def run(self):
         while not self.should_quit:
-            action, _ = menu.title_menu(self.screen, self.clock, self.font, joystick=self.joystick)
+            caption = getattr(self, "trial_title_caption", None)
+            if caption is None:
+                action, _ = menu.title_menu(self.screen, self.clock, self.font, joystick=self.joystick)
+            else:
+                action, _ = menu.title_menu(self.screen, self.clock, self.font, joystick=self.joystick,
+                                            run_caption=caption)
             if action == "quit":
                 self.should_quit = True
                 break
@@ -1996,22 +2137,13 @@ class Game:
 
                 if outcome == "restart":
                     continue
-                if outcome == "victory":
-                    if self.prompt_and_save_score() == "quit":
-                        self.should_quit = True
-                        break
-                    if self.victory_screen() == "quit":
-                        self.should_quit = True
-                    break
-                if outcome == "game_over":
-                    replay_result = self.death_replay_screen()
-                    if replay_result == "quit":
-                        self.should_quit = True
-                        break
-                    if self.prompt_and_save_score() == "quit":
-                        self.should_quit = True
-                        break
-                    if self.game_over_screen() == "quit":
+                if outcome in ("victory", "game_over"):
+                    result = self.victory_screen() if outcome == "victory" else self.game_over_screen()
+                    if outcome == "game_over" and result == "restart":
+                        # Continue the inner loop: preserve selected airframe and
+                        # preferences; _reset_round clears all run state/replay.
+                        continue
+                    if result == "quit":
                         self.should_quit = True
                     break
                 if outcome == "menu":
@@ -2026,12 +2158,17 @@ class Game:
         pygame.quit()
 
     def gameplay_loop(self):
+        self.riven_audio.start()
         self.round_active = True
+        tactics = getattr(self, "ship_tactics", None)
+        update_encounters = getattr(self, "_update_encounters", None)
         while self.running:
             dt = self.clock.tick(settings.FPS)
             now = pygame.time.get_ticks()
 
             for event in pygame.event.get():
+                if tactics is not None and tactics.handle_event(event,now,pygame.key.get_pressed()):
+                    continue
                 if event.type == pygame.QUIT:
                     return self._finish_round("quit")
                 if event.type in (pygame.VIDEORESIZE, pygame.WINDOWSIZECHANGED):
@@ -2052,8 +2189,24 @@ class Game:
                     if event.key == pygame.K_F3:
                         self._toggle_show_fps()
                         continue
+                    if event.key == pygame.K_m:
+                        self.riven_audio.toggle()
+                        self.music_enabled = self.riven_audio.music_enabled
+                        self._save_user_preferences()
+                        continue
                     if event.key in (pygame.K_p, pygame.K_ESCAPE):
-                        res = menu.pause_menu(self.screen, self.clock, self.font)
+                        if tactics is not None:
+                            tactics.suspend(now)
+                        self.riven_audio.pause(True)
+                        try:
+                            res = menu.pause_menu(self.screen, self.clock, self.font)
+                        finally:
+                            self.riven_audio.pause(False)
+                            if tactics is not None:
+                                resumed=pygame.time.get_ticks()
+                                tactics.resume(resumed)
+                                self._shift_tactical_pause(resumed-now)
+                                now=resumed
                         if res == "restart":
                             return self._finish_round("restart")
                         if res == "quit_to_menu":
@@ -2068,7 +2221,18 @@ class Game:
                         self._apply_difficulty("Hard")
                 elif event.type == pygame.JOYBUTTONDOWN and hasattr(event, "button"):
                     if event.button in (7, 9):
-                        res = menu.pause_menu(self.screen, self.clock, self.font)
+                        if tactics is not None:
+                            tactics.suspend(now)
+                        self.riven_audio.pause(True)
+                        try:
+                            res = menu.pause_menu(self.screen, self.clock, self.font)
+                        finally:
+                            self.riven_audio.pause(False)
+                            if tactics is not None:
+                                resumed=pygame.time.get_ticks()
+                                tactics.resume(resumed)
+                                self._shift_tactical_pause(resumed-now)
+                                now=resumed
                         if res == "restart":
                             return self._finish_round("restart")
                         if res == "quit_to_menu":
@@ -2078,12 +2242,17 @@ class Game:
 
             keys = pygame.key.get_pressed()
             if keys[pygame.K_SPACE]:
-                fired = self.player.shoot(now, self.bullets, self.all_sprites)
-                if fired:
-                    self._play_sound("shot")
-                    self._emit_muzzle_fx(fired)
+                counter=tactics is not None and tactics.fire_counter(now)
+                if not counter and (tactics is None or tactics.allows_normal_fire(now)):
+                    fired = self.player.shoot(now, self.bullets, self.all_sprites)
+                    if fired:
+                        self._play_sound("shot")
+                        self._emit_muzzle_fx(fired)
 
+            prev_x=self.player.pos_x if tactics is not None else None
             self.player.update(dt, keys)
+            if tactics is not None:
+                tactics.update(dt,now,keys,prev_x=prev_x)
             self._emit_engine_trail(now)
             for sprite in tuple(self.all_sprites):
                 if sprite is self.player:
@@ -2094,33 +2263,40 @@ class Game:
 
             for enemy in tuple(self.enemies):
                 if getattr(enemy, "is_boss", False):
+                    prior_charge_end = getattr(enemy, "telegraph_until", 0)
                     fired, phase_changed = enemy.maybe_attack(
                         now,
                         self.enemy_bullets,
                         self.all_sprites,
                         self.player.rect.centerx,
                     )
+                    if getattr(enemy, "telegraph_until", 0) > now and enemy.telegraph_until != prior_charge_end:
+                        self._play_sound("charge")
                     if fired:
-                        self._play_sound("enemy_shot")
+                        self._play_sound("boss_volley")
                     if phase_changed:
                         self._start_shake(4 + phase_changed, duration_ms=170)
-                        ft = FloatingText(
+                        ft = BattleNotice(
                             settings.WIDTH // 2,
                             118,
                             f"BOSS PHASE {phase_changed}",
                             color=(255, 165, 135),
                             lifetime=1200,
+                            topic=f"phase-{phase_changed}",
+                            headline=f"BOSS PHASE {phase_changed}",
                         )
                         self.floating.add(ft)
                         self.all_sprites.add(ft)
                         adds = self._spawn_boss_reinforcements(enemy, phase_changed)
                         if adds:
-                            add_text = FloatingText(
+                            add_text = BattleNotice(
                                 settings.WIDTH // 2,
                                 144,
                                 f"+{adds} reinforcements",
                                 color=(188, 228, 255),
                                 lifetime=950,
+                                topic=f"phase-{phase_changed}",
+                                detail=f"+{adds} reinforcement" + ("s" if adds != 1 else ""),
                             )
                             self.floating.add(add_text)
                             self.all_sprites.add(add_text)
@@ -2137,10 +2313,22 @@ class Game:
             if self.combat.resolve_player_enemy_collisions(now):
                 return self._finish_game_over_with_animation()
 
+            if update_encounters is not None:
+                update_encounters(dt, now)
+
             if self.pending_wave_advance and len(self.enemies) == 0:
                 if self.wave >= self.run_final_wave:
                     return self._finish_round("victory")
-                upg_result = self._upgrade_selection_screen()
+                if tactics is not None:
+                    tactics.suspend(now)
+                self.riven_audio.pause(True)
+                try:
+                    upg_result = self._upgrade_selection_screen()
+                finally:
+                    self.riven_audio.pause(False)
+                    if tactics is not None:
+                        now=pygame.time.get_ticks()
+                        tactics.resume(now)
                 if upg_result == "quit":
                     return self._finish_round("quit")
                 self._advance_wave()
@@ -2150,6 +2338,7 @@ class Game:
             if self.combat.resolve_enemy_bullet_hits(now):
                 return self._finish_game_over_with_animation()
 
+            self.riven_audio.update(now, self._boss_from_enemies() is not None)
             self._draw_gameplay_frame(dt, now)
 
             self._capture_replay_frame(pygame.time.get_ticks())
@@ -2158,124 +2347,124 @@ class Game:
         return self._finish_round("menu")
 
     def prompt_and_save_score(self):
-        name = ""
-        max_len = 16
-        prompt_font = pygame.font.SysFont(None, 32)
-        while True:
-            self.clock.tick(settings.FPS)
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    return "quit"
-                if event.type == pygame.KEYDOWN:
-                    if event.key == pygame.K_RETURN:
-                        add_highscore(normalize_player_name(name), self.score)
-                        return "saved"
-                    if event.key == pygame.K_ESCAPE:
-                        return "saved"
-                    if event.key == pygame.K_BACKSPACE:
-                        name = name[:-1]
-                    else:
-                        ch = event.unicode
-                        if ch and len(ch) == 1 and ch.isprintable() and len(name) < max_len:
-                            name += ch
+        from .riven_record import record_score
 
-            self.screen.fill((0, 0, 0))
-            prompt = render_text_fit(
-                prompt_font,
-                "Enter highscore name (Enter save, Esc skip):",
-                (200, 200, 200),
-                settings.WIDTH - 80,
-            )
-            self.screen.blit(
-                prompt,
-                (settings.WIDTH // 2 - prompt.get_width() // 2, settings.HEIGHT // 2 - 50),
-            )
-
-            shown_name = normalize_player_name(name) if name.strip() else name
-            name_surface = render_text_fit(prompt_font, shown_name, (255, 255, 255), settings.WIDTH - 120)
-            self.screen.blit(
-                name_surface,
-                (settings.WIDTH // 2 - name_surface.get_width() // 2, settings.HEIGHT // 2),
-            )
-
-            limit = render_text_fit(self.font, f"{len(name)}/{max_len}", (170, 170, 170), 120)
-            self.screen.blit(limit, (settings.WIDTH // 2 - limit.get_width() // 2, settings.HEIGHT // 2 + 40))
-            pygame.display.flip()
+        return record_score(self, add_highscore, normalize_player_name, load_highscores)
 
     def game_over_screen(self):
-        over_font = pygame.font.SysFont(None, 64)
-        small = pygame.font.SysFont(None, 28)
-        self.screen.fill((0, 0, 0))
-        text = render_text_fit(over_font, "GAME OVER", (220, 50, 50), settings.WIDTH - 80)
-        sub = render_text_fit(small, f"Score: {self.score} - press any key to return", (255, 255, 255), settings.WIDTH - 80)
-        self.screen.blit(text, (settings.WIDTH // 2 - text.get_width() // 2, settings.HEIGHT // 2 - 30))
-        self.screen.blit(sub, (settings.WIDTH // 2 - sub.get_width() // 2, settings.HEIGHT // 2 + 30))
-        pygame.display.flip()
+        from .riven_defeat import DefeatDisplay
 
+        view = DefeatDisplay(
+            self.screen, score=self.score, wave=self.wave, total=self.run_final_wave,
+            ship=self._ship_loadout()["name"], has_replay=bool(self.replay_frames),
+        )
+        focused = "retry"
+        redraw = False
         while True:
+            # Events are live during the short visual fade, not gated by it.
+            self.clock.tick(settings.FPS)
+            view.draw(focused, force=redraw)
+            redraw = False
             for event in pygame.event.get():
+                action = None
                 if event.type == pygame.QUIT:
                     return "quit"
-                if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+                if event.type in (pygame.VIDEORESIZE, pygame.WINDOWSIZECHANGED, pygame.WINDOWEXPOSED):
+                    self._recalculate_present_rect()
+                    redraw = True
+                elif event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_ESCAPE:
+                        return "menu"
+                    if event.key in (pygame.K_UP, pygame.K_w, pygame.K_DOWN, pygame.K_s):
+                        choices = view.actions()
+                        step = -1 if event.key in (pygame.K_UP, pygame.K_w) else 1
+                        focused = choices[(choices.index(focused) + step) % len(choices)]
+                    elif event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
+                        action = focused
+                elif event.type == pygame.MOUSEMOTION and getattr(event, "rel", None) != (0, 0):
+                    focused = view.hit(event.pos) or focused
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    action = view.hit(event.pos)
+
+                if action == "retry":
+                    return "restart"
+                if action == "menu":
                     return "menu"
-            self.clock.tick(settings.FPS)
+                if action == "replay":
+                    if self.death_replay_screen() == "quit":
+                        return "quit"
+                    focused = "replay"
+                    redraw = True
+                    break
+                if action == "save":
+                    result = self.prompt_and_save_score()
+                    if result == "quit":
+                        return "quit"
+                    if result == "saved":
+                        view.saved = True
+                        focused = "retry"
+                    else:
+                        focused = "save"
+                    redraw = True
+                    break
 
     def victory_screen(self):
-        title_font = pygame.font.SysFont(None, 72)
-        headline_font = pygame.font.SysFont(None, 34)
-        small = pygame.font.SysFont(None, 24)
-        panel_rect = pygame.Rect(settings.WIDTH // 2 - 260, settings.HEIGHT // 2 - 152, 520, 304)
+        from .riven_victory import VictoryScreen
+
+        result = VictoryScreen(self)
+        selected = 0
+        saved = False
 
         while True:
             dt = self.clock.tick(settings.FPS)
+            buttons = result.buttons(self.screen.get_size())
             for event in pygame.event.get():
+                activate = None
                 if event.type == pygame.QUIT:
                     return "quit"
                 if event.type in (pygame.VIDEORESIZE, pygame.WINDOWSIZECHANGED):
                     self._handle_window_change()
+                    buttons = result.buttons(self.screen.get_size())
                     continue
                 if event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_F11:
                         self._toggle_fullscreen()
+                        buttons = result.buttons(self.screen.get_size())
                         continue
                     if event.key == pygame.K_F3:
                         self._toggle_show_fps()
                         continue
+                    if event.key == pygame.K_ESCAPE:
+                        return "menu"
+                    if event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_UP, pygame.K_w,
+                                     pygame.K_RIGHT, pygame.K_d, pygame.K_DOWN, pygame.K_s):
+                        selected = 0 if saved else 1-selected
+                    elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
+                        activate = selected
+                elif event.type == pygame.MOUSEMOTION:
+                    for idx, button in enumerate(buttons):
+                        if button.collidepoint(event.pos) and not (idx == 1 and saved):
+                            selected = idx
+                            break
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    activate = next((i for i, button in enumerate(buttons) if button.collidepoint(event.pos)), None)
+                if activate == 0:
                     return "menu"
-                if event.type == pygame.MOUSEBUTTONDOWN:
-                    return "menu"
+                if activate == 1 and not saved:
+                    outcome = self.prompt_and_save_score()
+                    if outcome == "quit":
+                        return "quit"
+                    saved = outcome == "saved"
+                    if saved:
+                        selected = 0
+                    # Modal input belongs to the old event batch; do not use
+                    # queued confirms again when the result regains focus.
+                    break
 
-            draw_background(self.screen, self.stars, dt)
-            veil = pygame.Surface((settings.WIDTH, settings.HEIGHT), pygame.SRCALPHA)
-            veil.fill((0, 0, 0, 94))
-            self.screen.blit(veil, (0, 0))
-            self._draw_glass_panel(
-                panel_rect,
-                base_rgba=(8, 16, 34, 202),
-                edge_rgba=(112, 210, 255, 160),
-                highlight_rgba=(130, 230, 255, 28),
-                radius=12,
-            )
-
-            title = render_text_fit(title_font, "RUN COMPLETE", (230, 248, 255), panel_rect.width - 56)
-            self.screen.blit(title, (settings.WIDTH // 2 - title.get_width() // 2, panel_rect.top + 30))
-            subtitle = render_text_fit(headline_font, "Command Spire cleared", (255, 222, 146), panel_rect.width - 56)
-            self.screen.blit(subtitle, (settings.WIDTH // 2 - subtitle.get_width() // 2, panel_rect.top + 92))
-
-            loadout = self._ship_loadout()
-            rows = [
-                f"Score: {self.score:08d}",
-                f"Ship: {loadout['name']} / {loadout['weapon']}",
-                f"Operation: {self.run_final_wave}/{self.run_final_wave} waves",
-                "Press any key or click to return to menu",
-            ]
-            y = panel_rect.top + 150
-            for i, row in enumerate(rows):
-                color = (214, 232, 252) if i < len(rows) - 1 else (152, 184, 220)
-                text = render_text_fit(small, row, color, panel_rect.width - 56)
-                self.screen.blit(text, (settings.WIDTH // 2 - text.get_width() // 2, y))
-                y += 34
-
+            now = pygame.time.get_ticks()
+            for star in self.stars:
+                advance_star(star, *self.screen.get_size(), now, dt)
+            result.render(self.screen, selected, saved, now, self.clock.get_fps())
             pygame.display.flip()
 
     def options_menu(self):
@@ -2295,7 +2484,7 @@ class Game:
         fps_order = list(settings.FPS_OPTIONS)
         adjustable = {"Master Volume", "Difficulty", "Visual Quality", "FPS Cap"}
         descriptions = {
-            "Master Volume": "Controls all game sounds.",
+            "Master Volume": "Music and effects. Press M in flight to toggle only the score.",
             "Difficulty": "Changes enemy pressure and your movement/bullet profile.",
             "Visual Quality": "Switch between performance and richer visuals.",
             "FPS Cap": "Limits max FPS for smoother frame pacing and cooler hardware.",
@@ -2318,7 +2507,7 @@ class Game:
         def adjust_option(name, step):
             if name == "Master Volume":
                 self.master_volume = max(0.0, min(1.0, self.master_volume + 0.05 * step))
-                set_sounds_volume(self.master_volume)
+                self.riven_audio.set_volume(self.master_volume)
                 self._save_user_preferences()
                 return
             if name == "Difficulty":

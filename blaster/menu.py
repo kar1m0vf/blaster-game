@@ -3,6 +3,7 @@ import math
 import pygame
 
 from . import settings
+from .riven_type import display_surface
 from .storage import load_highscores
 from .ui import draw_background, make_stars, render_text_fit, ui_microtext
 
@@ -129,7 +130,22 @@ def _draw_title_showcase(screen, panel, now, pulse):
     screen.blit(bay_surf, bay.topleft)
 
 
-def draw_menu(screen, font, title, items, selected_idx, dt=16, subtitle="", descriptions=None, footer_hint=None):
+def draw_menu(screen, font, title, items, selected_idx, dt=16, subtitle="", descriptions=None, footer_hint=None, *, run_caption=None):
+    if title == "Blaster":
+        from .riven_title import draw_title
+        from .ui import advance_star
+
+        now = pygame.time.get_ticks()
+        # Star placement shared the original RNG with the game. Keep its old
+        # state progression, even though this screen uses the orbit plates.
+        step = max(1, int(dt * 0.5))
+        for star in _ensure_menu_stars():
+            advance_star(star, *screen.get_size(), now, step)
+        rects = (draw_title(screen, items, selected_idx, now, run_caption=run_caption)
+                 if run_caption is not None else draw_title(screen, items, selected_idx, now))
+        pygame.display.flip()
+        return rects
+
     stars = _ensure_menu_stars()
     draw_background(screen, stars, max(1, int(dt * 0.5)))
 
@@ -169,13 +185,25 @@ def draw_menu(screen, font, title, items, selected_idx, dt=16, subtitle="", desc
     title_max_width = max(180, title_max_width)
     title_font = pygame.font.SysFont(None, 86, bold=True) if is_title else font
     display_title = "BLASTER" if is_title else title
-    title_shadow = render_text_fit(title_font, display_title, (10, 18, 36), title_max_width, shadow=False, outline=False)
     title_col = (238, 248, min(255, 246 + int(9 * pulse)))
-    title_surf = render_text_fit(title_font, display_title, title_col, title_max_width)
+    custom_title = (
+        display_surface("BLASTER", (242, 223, 194), 78, width=title_max_width, height=68)
+        if is_title else None
+    )
+    title_surf = custom_title or render_text_fit(title_font, display_title, title_col, title_max_width)
     tx = panel.left + 42 if is_title else sw // 2 - title_surf.get_width() // 2
-    title_y = panel.top + (24 if is_title else 24)
-    screen.blit(title_shadow, (tx + 3, title_y + 3))
-    screen.blit(title_surf, (tx, title_y))
+    title_y = panel.top + 24
+    if custom_title is not None:
+        ty = title_y + (68 - title_surf.get_height()) // 2
+        silhouette = title_surf.copy()
+        silhouette.fill((26, 18, 19, 255), special_flags=pygame.BLEND_RGBA_MULT)
+        screen.blit(silhouette, (tx + 2, ty + 2))
+        screen.blit(title_surf, (tx, ty))
+    else:
+        title_shadow = render_text_fit(title_font, display_title, (10, 18, 36), title_max_width,
+                                       shadow=False, outline=False)
+        screen.blit(title_shadow, (tx + 3, title_y + 3))
+        screen.blit(title_surf, (tx, title_y))
     line_y = title_y + (76 if is_title else 34)
     pygame.draw.line(
         screen,
@@ -285,7 +313,7 @@ def draw_menu(screen, font, title, items, selected_idx, dt=16, subtitle="", desc
     return rects
 
 
-def title_menu(screen, clock, font, joystick=None):
+def title_menu(screen, clock, font, joystick=None, *, run_caption=None):
     items = ["Start Game", "Options", "High Scores", "Quit"]
     idx = 0
     while True:
@@ -300,6 +328,7 @@ def title_menu(screen, clock, font, joystick=None):
             subtitle=f"{settings.VISUAL_QUALITY} visuals  |  {settings.DIFFICULTY}  |  cap {settings.FPS}",
             descriptions=_TITLE_DESCRIPTIONS,
             footer_hint="W/S or arrows, Enter, mouse, wheel. Quick keys: 1/2/3/4",
+            **({"run_caption":run_caption} if run_caption is not None else {}),
         )
         for e in pygame.event.get():
             if e.type == pygame.QUIT:
@@ -390,25 +419,23 @@ def show_highscores(screen, clock, font):
 
 
 def pause_menu(screen, clock, font):
+    from .riven_pause import PauseDisplay
+
     items = ["Resume", "Restart", "Quit to Menu"]
     idx = 0
+    display = PauseDisplay(screen, font, items, _PAUSE_DESCRIPTIONS)
+    rects = display.rects
+    rendered = None
     while True:
-        dt = clock.tick(settings.FPS)
-        rects = draw_menu(
-            screen,
-            font,
-            "Paused",
-            items,
-            idx,
-            dt=dt,
-            descriptions=_PAUSE_DESCRIPTIONS,
-            footer_hint="W/S or arrows, Enter select, Esc resume, mouse click",
-        )
+        clock.tick(settings.FPS)
+        if rendered != idx:
+            display.draw(idx)
+            rendered = idx
         for e in pygame.event.get():
             if e.type == pygame.QUIT:
                 return "quit"
-            if e.type in (pygame.VIDEORESIZE, pygame.WINDOWSIZECHANGED):
-                _invalidate_menu_stars()
+            if e.type in (pygame.VIDEORESIZE, pygame.WINDOWSIZECHANGED, pygame.WINDOWEXPOSED):
+                rendered = None
                 continue
             if e.type == pygame.KEYDOWN:
                 if e.key in (pygame.K_UP, pygame.K_w):

@@ -346,6 +346,22 @@ def make_stars(count=None, width=None, height=None):
     return stars
 
 
+def advance_star(s, width, height, now, dt):
+    s['y'] += s['z'] * 0.06 * dt
+    s['x'] += math.sin(now * 0.0005 + s['twinkle_phase']) * 0.012 * dt * s['z']
+    if s['y'] > height:
+        s['y'] = -2
+        s['x'] = random.randint(0, width)
+        s['z'] = random.uniform(0.3, 1.3)
+        s['size'] = random.randint(1, 2)
+        s['twinkle_phase'] = random.uniform(0.0, math.tau)
+        s['twinkle_speed'] = random.uniform(0.8, 1.8)
+    if s['x'] < -2:
+        s['x'] = width + 1
+    if s['x'] > width + 2:
+        s['x'] = -1
+
+
 def draw_background(surf, stars, dt):
     width = surf.get_width()
     height = surf.get_height()
@@ -401,19 +417,7 @@ def draw_background(surf, stars, dt):
             )
 
     for s in stars:
-        s['y'] += s['z'] * 0.06 * dt
-        s['x'] += math.sin(now * 0.0005 + s['twinkle_phase']) * 0.012 * dt * s['z']
-        if s['y'] > height:
-            s['y'] = -2
-            s['x'] = random.randint(0, width)
-            s['z'] = random.uniform(0.3, 1.3)
-            s['size'] = random.randint(1, 2)
-            s['twinkle_phase'] = random.uniform(0.0, math.tau)
-            s['twinkle_speed'] = random.uniform(0.8, 1.8)
-        if s['x'] < -2:
-            s['x'] = width + 1
-        if s['x'] > width + 2:
-            s['x'] = -1
+        advance_star(s, width, height, now, dt)
         twinkle = 0.65 + 0.35 * math.sin(now * 0.002 * s['twinkle_speed'] + s['twinkle_phase'])
         col = max(84, min(218, int((132 * s['z'] + 44) * twinkle)))
         pos = (int(s['x']), int(s['y']))

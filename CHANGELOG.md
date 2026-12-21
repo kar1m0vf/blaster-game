@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.3.0 — Riven Orbit
+
+- Added an Encounter Trial with three authored enemy formations, one module choice and a three-phase carrier.
+- Added directional dash and distinct Interceptor, Vanguard and Lancer abilities. The eight-wave Classic campaign remains available.
+- Added Riven Display, redesigned menus and HUD, an adaptive orchestral soundtrack and a new app icon.
+- Added encounter regression tests and a Windows x64 build and smoke workflow.
+
 ## Unreleased
 
 ## 1.1.1 - 2026-05-10
